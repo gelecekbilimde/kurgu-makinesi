@@ -101,7 +101,8 @@ def write_capcut(timeline: Timeline, output_dir: str | Path) -> Path:
         mat_id = _uid()
         spd_id = add_speed()
         resolved = str(Path(pc.clip.file).resolve()) if Path(pc.clip.file).exists() else pc.clip.file
-        src_dur_us = _frames_to_us(pc.in_frame + pc.duration_frames, fps)
+        media_dur_us = _sec_to_us(pc.media.duration) if pc.media.duration > 0 else 0
+        src_dur_us = max(media_dur_us, _frames_to_us(pc.in_frame + pc.duration_frames, fps))
         materials_videos.append(
             {
                 "id": mat_id,
@@ -138,7 +139,8 @@ def write_capcut(timeline: Timeline, output_dir: str | Path) -> Path:
         mat_id = _uid()
         spd_id = add_speed()
         resolved = str(Path(ov.overlay.file).resolve()) if Path(ov.overlay.file).exists() else ov.overlay.file
-        src_dur_us = _frames_to_us(ov.in_frame + ov.duration_frames, fps)
+        media_dur_us = _sec_to_us(ov.media.duration) if ov.media.duration > 0 else 0
+        src_dur_us = max(media_dur_us, _frames_to_us(ov.in_frame + ov.duration_frames, fps))
         materials_videos.append(
             {
                 "id": mat_id,
@@ -265,7 +267,7 @@ def write_capcut(timeline: Timeline, output_dir: str | Path) -> Path:
         "canvas_config": {
             "width": timeline.width,
             "height": timeline.height,
-            "ratio": "9:16" if timeline.is_vertical else "16:9",
+            "ratio": "9:16" if (timeline.is_vertical or timeline.height > timeline.width) else "16:9",
         },
         "platform": {"app_version": "5.9.0", "os": "windows"},
         "materials": {

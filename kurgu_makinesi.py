@@ -18,7 +18,8 @@ from typing import Callable, Dict, List, Optional, Sequence
 from shared.capcut import write_capcut
 from shared.kdenlive import write_kdenlive
 from shared.markers_readback import read_markers, write_edits_json
-from shared.premiere import plan_premiere_cutplan, write_premiere
+from shared.planner import plan_cutplan
+from shared.premiere import write_premiere
 from shared.script_parser import discover_scripts, parse_script
 from shared.shotcut import write_shotcut
 from shared.timeline import Timeline, load_cutplan
@@ -195,13 +196,13 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 
 def cmd_plan(args: argparse.Namespace) -> int:
-    """Premiere Pro-encapsulated audio + text cut planner."""
+    """Multi-editor audio + speech cut planner (Kdenlive, Shotcut, Premiere Pro, CapCut)."""
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     plan_json = out_dir / "cutplan.json"
     pre_buf = args.pre_buffer if args.pre_buffer is not None else args.buffer
     post_buf = args.post_buffer if args.post_buffer is not None else 0.10
-    plan_premiere_cutplan(
+    plan_cutplan(
         args.video,
         plan_json,
         name=args.name,
@@ -215,10 +216,27 @@ def cmd_plan(args: argparse.Namespace) -> int:
         min_silence=args.min_silence,
         min_speech=args.min_speech,
     )
-    print(f"Wrote Premiere audio-aware cutplan: {plan_json}")
-    tl = load_cutplan(plan_json, script_path=args.script, name_override=args.name)
-    xml_path = write_premiere(tl, out_dir)
-    print(f"Wrote Premiere XML: {xml_path}")
+    print(f"Wrote audio-aware cutplan: {plan_json}")
+    tl = load_cutplan(
+        plan_json,
+        script_path=args.script,
+        name_override=args.name,
+        vertical_short=args.vertical,
+    )
+    formats = _resolve_formats(args.format)
+    written = _export_timeline(
+        tl,
+        formats=formats,
+        out_dir=out_dir,
+        chapters_mode=args.chapters,
+    )
+    for path in written:
+        print(f"Wrote: {path}")
+    if "capcut" in formats:
+        print(
+            "Note: CapCut draft_content.json targets CapCut Desktop 5.x (unencrypted); "
+            "CapCut >= 6 encrypts new drafts (chapters.txt, markers.json, and .srt remain compatible)."
+        )
     return 0
 
 
@@ -292,9 +310,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_ls.add_argument("directory", nargs="?", default=".", help="Directory to scan")
     p_ls.set_defaults(func=cmd_list)
 
-    # `plan` subcommand (Premiere Pro-encapsulated audio + text cut planner)
-    p_pl = sub.add_parser("plan", help="Generate Premiere Pro XML & cutplan.json from video audio + speech.")
+    # `plan` subcommand (multi-editor audio + speech cut planner)
+    p_pl = sub.add_parser("plan", help="Generate cutplan.json & editor project file(s) from video audio + speech.")
     p_pl.add_argument("video", help="Path to source video/audio file")
+    p_pl.add_argument(
+        "--format",
+        default="all",
+        choices=["kdenlive", "shotcut", "premiere", "capcut", "all"],
+        help="Target editor format (default: all)",
+    )
     p_pl.add_argument("--transcribe", action="store_true", help="Transcribe speech islands with Whisper for retake markers")
     p_pl.add_argument("--language", default="tr", help="Whisper transcription language (default: tr)")
     p_pl.add_argument("--whisper-model", default="small", help="Whisper model name (default: small)")
@@ -308,6 +332,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_pl.add_argument("--min-speech", type=float, default=0.35, help="Minimum speech segment duration (default: 0.35)")
     p_pl.add_argument("--name", default=None, help="Override project/timeline name")
     p_pl.add_argument("--out", default="out", help="Output directory (default: out)")
+    p_pl.add_argument("--chapters", action="store_true", help="Also emit per-chapter project files")
+    p_pl.add_argument("--vertical", action="store_true", help="Force 1080x1920 vertical 9:16 profile")
     p_pl.set_defaults(func=cmd_plan)
 
     return parser

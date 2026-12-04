@@ -16,8 +16,10 @@ and CapCut (draft folder) across:
 from __future__ import annotations
 
 import json
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -27,6 +29,10 @@ from shared import (
     build_speech_clips,
     detect_retake_markers,
     load_cutplan,
+    plan_cutplan,
+    plan_premiere_cutplan,
+    probe,
+    probe_media_geometry,
     read_markers,
     write_capcut,
     write_edits_json,
@@ -34,6 +40,7 @@ from shared import (
     write_premiere,
     write_shotcut,
 )
+from shared.premiere import probe_premiere_geometry
 
 ROOT = Path(__file__).resolve().parent
 SAMPLE_CUTPLAN = ROOT / "examples" / "sample_cutplan.json"
@@ -259,6 +266,193 @@ class TestKurguMultiEditor(unittest.TestCase):
         self.assertIn("Tekrarlayan cümle", markers[0]["name"])
         self.assertIn("Klip içi tekrar", markers[1]["name"])
         self.assertIn("Yutulmuş tekrar", markers[2]["name"])
+
+    def test_probe_rotation_and_vfr_ntsc_geometry(self) -> None:
+        dummy_mov = self.out / "iphone_portrait.mov"
+        dummy_mov.write_bytes(b"")
+
+        ffprobe_full = json.dumps(
+            {
+                "format": {"duration": "60.0"},
+                "streams": [
+                    {
+                        "codec_type": "video",
+                        "width": 3840,
+                        "height": 2160,
+                        "r_frame_rate": "30/1",
+                        "avg_frame_rate": "2997/100",
+                        "side_data_list": [{"rotation": -90}],
+                    },
+                    {
+                        "codec_type": "video",
+                        "width": 640,
+                        "height": 360,
+                        "disposition": {"attached_pic": 1},
+                    },
+                    {
+                        "codec_type": "audio",
+                        "sample_rate": "48000",
+                        "channels": 1,
+                    },
+                ],
+            }
+        )
+        ffprobe_rates = json.dumps(
+            {"streams": [{"r_frame_rate": "30/1", "avg_frame_rate": "2997/100"}]}
+        )
+
+        def fake_run(cmd, *args, **kwargs):
+            stdout = ffprobe_rates if "-show_entries" in cmd else ffprobe_full
+            return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+        with mock.patch("shared.timeline.subprocess.run", side_effect=fake_run), mock.patch(
+            "shared.planner.subprocess.run", side_effect=fake_run
+        ):
+            info = probe(dummy_mov)
+            self.assertEqual((info.width, info.height), (2160, 3840))
+            self.assertEqual(info.audio_channels, 1)
+            self.assertAlmostEqual(info.duration, 60.0)
+
+            # Must not double-swap rotated portrait geometry, and conforms VFR .mov to 29.97
+            w, h, fps, dur = probe_media_geometry(dummy_mov, conform_vfr_ntsc=True)
+            self.assertEqual((w, h), (2160, 3840))
+            self.assertAlmostEqual(fps, round(30000.0 / 1001.0, 5), places=4)
+            self.assertAlmostEqual(dur, 60.0)
+
+            w2, h2, fps2, _ = probe_media_geometry(dummy_mov, conform_vfr_ntsc=False)
+            self.assertEqual((w2, h2), (2160, 3840))
+            self.assertEqual(fps2, 30.0)
+
+        # Backwards-compatible Premiere re-exports remain intact
+        self.assertIs(plan_premiere_cutplan, plan_cutplan)
+        self.assertIs(probe_premiere_geometry, probe_media_geometry)
+
+    def test_plan_cli_multi_editor_and_capcut_portrait_duration(self) -> None:
+        dummy_mov = self.out / "portrait_take.mov"
+        dummy_mov.write_bytes(b"")
+        transcript = self.out / "transcript.json"
+        transcript.write_text(
+            json.dumps(
+                {
+                    "segments": [
+                        {"start": 2.0, "end": 4.5, "text": "Düşünceleri aynalamak için."},
+                        {
+                            "start": 7.0,
+                            "end": 9.5,
+                            "text": "Düşünceleri aynalamaya yarıyordu ve duygusu olmadığını biliyordu.",
+                        },
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        ntsc_fps = round(30000.0 / 1001.0, 5)
+        fake_clips = [
+            {"file": str(dummy_mov.resolve()), "in": 1.85, "out": 5.15, "chapter": 1},
+            {"file": str(dummy_mov.resolve()), "in": 6.85, "out": 10.15, "chapter": 1},
+        ]
+        ffprobe_full = json.dumps(
+            {
+                "format": {"duration": "60.0"},
+                "streams": [
+                    {
+                        "codec_type": "video",
+                        "width": 3840,
+                        "height": 2160,
+                        "r_frame_rate": "30/1",
+                        "avg_frame_rate": "2997/100",
+                        "side_data_list": [{"rotation": 90}],
+                    },
+                    {"codec_type": "audio", "sample_rate": "48000", "channels": 2},
+                ],
+            }
+        )
+
+        def fake_tl_run(cmd, *args, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, stdout=ffprobe_full, stderr="")
+
+        plan_out = self.out / "plan_all"
+        with (
+            mock.patch("shared.planner.probe_media_geometry", return_value=(2160, 3840, ntsc_fps, 60.0)),
+            mock.patch("shared.planner.decode_stereo_pcm", return_value=([], 48000)),
+            mock.patch("shared.planner.compute_frame_acoustics", return_value=([], [], [])),
+            mock.patch("shared.planner.extract_frame_islands", return_value=fake_clips),
+            mock.patch("shared.timeline.subprocess.run", side_effect=fake_tl_run),
+        ):
+            rc = kurgu_makinesi.main(
+                [
+                    "plan",
+                    str(dummy_mov),
+                    "--format",
+                    "all",
+                    "--transcript",
+                    str(transcript),
+                    "--out",
+                    str(plan_out),
+                ]
+            )
+            self.assertEqual(rc, 0)
+
+            # Single-editor output goes directly into --out without subfolder
+            k_single_out = self.out / "plan_kdenlive"
+            rc2 = kurgu_makinesi.main(
+                [
+                    "plan",
+                    str(dummy_mov),
+                    "--format",
+                    "kdenlive",
+                    "--transcript",
+                    str(transcript),
+                    "--out",
+                    str(k_single_out),
+                ]
+            )
+            self.assertEqual(rc2, 0)
+            self.assertTrue((k_single_out / "portrait_take.kdenlive").exists())
+
+        # Verify cutplan.json + all 4 editor outputs
+        self.assertTrue((plan_out / "cutplan.json").exists())
+        k_path = plan_out / "kdenlive" / "portrait_take.kdenlive"
+        s_path = plan_out / "shotcut" / "portrait_take.mlt"
+        p_path = plan_out / "premiere" / "portrait_take.xml"
+        c_dir = plan_out / "capcut" / "portrait_take"
+        for path in (k_path, s_path, p_path, c_dir / "draft_content.json", c_dir / "markers.json"):
+            self.assertTrue(path.exists(), f"Missing output: {path}")
+
+        # Kdenlive: rotated portrait profile + 30000/1001 NTSC + Fuchsia range guides (cat 7)
+        k_root = ET.parse(str(k_path)).getroot()
+        k_prof = k_root.find("profile")
+        self.assertIsNotNone(k_prof)
+        self.assertEqual((k_prof.attrib["width"], k_prof.attrib["height"]), ("2160", "3840"))
+        self.assertEqual((k_prof.attrib["frame_rate_num"], k_prof.attrib["frame_rate_den"]), ("30000", "1001"))
+        k_guides = json.loads(k_root.findtext(".//property[@name='kdenlive:docproperties.guides']") or "[]")
+        self.assertTrue(any(g["type"] == 7 and "[START" in g["comment"] for g in k_guides))
+
+        # Shotcut: rotated portrait profile + 30000/1001 NTSC + Fuchsia #d946ef range marker
+        s_root = ET.parse(str(s_path)).getroot()
+        s_prof = s_root.find("profile")
+        self.assertIsNotNone(s_prof)
+        self.assertEqual((s_prof.attrib["width"], s_prof.attrib["height"]), ("2160", "3840"))
+        self.assertEqual((s_prof.attrib["frame_rate_num"], s_prof.attrib["frame_rate_den"]), ("30000", "1001"))
+        s_colors = [p.text for p in s_root.findall(".//properties[@name='shotcut:markers']/properties/property[@name='color']")]
+        self.assertIn("#d946ef", s_colors)
+
+        # Premiere: rotated portrait + NTSC TRUE + Fuchsia marker
+        p_root = ET.parse(str(p_path)).getroot()
+        self.assertEqual(p_root.findtext(".//sequence/rate/ntsc"), "TRUE")
+        self.assertEqual(p_root.findtext(".//sequence/media/video/format/samplecharacteristics/width"), "2160")
+        self.assertEqual(p_root.findtext(".//sequence/media/video/format/samplecharacteristics/height"), "3840")
+        p_comments = [m.findtext("comment") or "" for m in p_root.findall(".//sequence/marker")]
+        self.assertTrue(any("[Fuchsia]" in c for c in p_comments))
+
+        # CapCut: portrait 9:16 ratio + full 60s source duration + Fuchsia marker in markers.json
+        c_content = json.loads((c_dir / "draft_content.json").read_text(encoding="utf-8"))
+        self.assertEqual(c_content["canvas_config"]["ratio"], "9:16")
+        self.assertEqual((c_content["canvas_config"]["width"], c_content["canvas_config"]["height"]), (2160, 3840))
+        self.assertEqual(c_content["materials"]["videos"][0]["duration"], 60_000_000)
+        c_markers = json.loads((c_dir / "markers.json").read_text(encoding="utf-8"))["markers"]
+        self.assertTrue(any(m["color"] == "Fuchsia" for m in c_markers))
 
 
 if __name__ == "__main__":
