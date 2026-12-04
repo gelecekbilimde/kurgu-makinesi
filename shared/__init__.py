@@ -18,9 +18,13 @@ from .timeline import (
 from .script_parser import ChapterInfo, ScriptTag, parse_script
 from .kdenlive import read_kdenlive_markers, write_kdenlive
 from .shotcut import read_shotcut_markers, write_shotcut
-from .premiere import (
+from .planner import (
     build_speech_clips,
     detect_retake_markers,
+    plan_cutplan,
+    probe_media_geometry,
+)
+from .premiere import (
     plan_premiere_cutplan,
     read_premiere_markers,
     write_premiere,
@@ -46,8 +50,10 @@ __all__ = [
     "detect_retake_markers",
     "load_cutplan",
     "parse_script",
+    "plan_cutplan",
     "plan_premiere_cutplan",
     "probe",
+    "probe_media_geometry",
     "read_capcut_markers",
     "read_kdenlive_markers",
     "read_markers",

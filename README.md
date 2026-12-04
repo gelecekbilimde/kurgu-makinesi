@@ -14,7 +14,7 @@ Video editing automation for [Gelecek Bilimde](https://www.youtube.com/@GelecekB
 | Capability | DaVinci Resolve Studio | Kdenlive (`.kdenlive`) | Shotcut (`.mlt`) | Adobe Premiere Pro (FCP7 `.xml`) | CapCut Desktop (*experimental*) |
 |---|---|---|---|---|---|
 | **Workflow** | Claude Code skills (live API) | `kurgu_makinesi.py` CLI | `kurgu_makinesi.py` CLI | `kurgu_makinesi.py` CLI | `kurgu_makinesi.py` CLI (see [CapCut limitations](#capcut-limitations)) |
-| **AI transcription & auto cut planning** | Yes (Resolve Studio AI) | Cut plan JSON | Cut plan JSON | Cut plan JSON | Cut plan JSON |
+| **AI transcription & auto cut planning** | Yes (Resolve Studio AI) | `plan <video>` (FFmpeg + Whisper) or cut plan JSON | `plan <video>` (FFmpeg + Whisper) or cut plan JSON | `plan <video>` (FFmpeg + Whisper) or cut plan JSON | `plan <video>` (FFmpeg + Whisper; markers in `markers.json`) or cut plan JSON |
 | **A-Roll (`V1`) + Camera Audio** | Yes | Yes + **A/V grouped** (`kdenlive:sequenceproperties.groups`) | Yes (`playlist0`) | Yes + `<link>` A1/A2 | Yes (Video Track 0) |
 | **Synced External WAV Audio** | Yes (waveform sync) | `A2` track + grouped with `V1` (`audio_offset_f`) | `A1` (`playlist3`) + `mix` | `A3`/`A4` stereo tracks | Audio Track 0 (not grouped with V1) |
 | **Multi-Track B-Roll (`V2`) & Overlays (`V3`)** | Yes (`placing-b-roll`) | `V2` + `V3` with `qtblend` | `playlist1`/`playlist2` with `frei0r.cairoblend` & `qimage` stills | `V2` + `V3` tracks | Video Track 1 + Video Track 2 |
@@ -45,7 +45,7 @@ The skills are built for Turkish teleprompter shoots at 25 fps, with scripts wri
 - About 1-2 GB for the *Extended AI Transcription Language Support 2* Extras package, which Turkish needs. The rough cutter installs it the first time (step 3 of [the A-roll](#2-rough-cut-the-a-roll)).
 
 ### Other editors (Kdenlive, Shotcut, Adobe Premiere Pro, CapCut)
-- **Python 3.11 or newer** — `kurgu_makinesi.py` uses only the Python standard library (zero external Python dependencies).
+- **Python 3.11 or newer** — `import`, `make`, `shorts`, and `read-markers` use only the Python standard library (zero external Python dependencies). The `plan <video>` subcommand additionally requires **FFmpeg/FFprobe**, **NumPy**, and optionally **`openai-whisper`** (when `--transcribe` is passed).
 - **FFprobe** (optional) — reads each clip's metadata (duration, resolution, frame rate, and audio streams). The project's `fps`, `width`, and `height` come from the cut plan (defaulting to 25 fps and 1920×1080, or 1080×1920 for shorts).
 - Any of **Kdenlive**, **Shotcut**, **Adobe Premiere Pro**, or **CapCut Desktop** to open the generated projects.
 
@@ -262,7 +262,7 @@ python3 kurgu_makinesi.py list examples/
 
 | Command / Option | Meaning |
 |---|---|
-| `plan <video>` | Premiere Pro-encapsulated L/R audio + speech cut planner: preserves soft consonant onsets, trims trailing breaths, handles VFR `.mov` NTSC conform, optionally flags retakes via `--transcribe` as `Fuchsia` markers, and exports `cutplan.json` + Premiere `.xml` |
+| `plan <video>` | Multi-editor L/R audio + speech cut planner: preserves soft consonant onsets, trims trailing breaths, handles rotation and VFR `.mov` NTSC conform, optionally flags retakes via `--transcribe` as `Fuchsia` markers, and exports `cutplan.json` + project file(s) (`--format kdenlive\|shotcut\|premiere\|capcut\|all`, default `all`) |
 | `import <cutplan.json>` | Build project file(s) from a cut plan (`--format`, `--script`, `--out`, `--name`, `--chapters`, `--freeze`, `--vertical`) |
 | `make <editor> <cutplan.json>` | Alias for `import <cutplan.json> --format <editor>` (`kdenlive`, `shotcut`, `premiere`, `capcut`, `all`) |
 | `shorts <plan.json>` | Build 1080×1920 vertical Shorts with per-clip face crop and `.srt` (plus native CapCut) captions |

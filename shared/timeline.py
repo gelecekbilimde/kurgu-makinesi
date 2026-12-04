@@ -111,11 +111,30 @@ def probe(file_path: str | Path, default_fps: float = 25.0) -> MediaInfo:
         except (TypeError, ValueError):
             pass
 
+    video_seen = False
     for stream in data.get("streams", []):
         codec_type = stream.get("codec_type")
-        if codec_type == "video":
+        if codec_type == "video" and not video_seen:
+            if (stream.get("disposition") or {}).get("attached_pic") == 1:
+                continue
+            video_seen = True
             info.width = int(stream.get("width", info.width) or info.width)
             info.height = int(stream.get("height", info.height) or info.height)
+            rot = 0
+            tags = stream.get("tags") or {}
+            if "rotate" in tags:
+                try:
+                    rot = abs(int(float(tags["rotate"]))) % 360
+                except (TypeError, ValueError):
+                    pass
+            for sd in stream.get("side_data_list") or []:
+                if "rotation" in sd:
+                    try:
+                        rot = abs(int(float(sd["rotation"]))) % 360
+                    except (TypeError, ValueError):
+                        pass
+            if rot in (90, 270):
+                info.width, info.height = info.height, info.width
             r_fps = stream.get("r_frame_rate") or stream.get("avg_frame_rate")
             if r_fps and "/" in r_fps:
                 num, den = r_fps.split("/", 1)
