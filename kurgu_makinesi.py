@@ -18,7 +18,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 from shared.capcut import write_capcut
 from shared.kdenlive import write_kdenlive
 from shared.markers_readback import read_markers, write_edits_json
-from shared.premiere import write_premiere
+from shared.premiere import plan_premiere_cutplan, write_premiere
 from shared.script_parser import discover_scripts, parse_script
 from shared.shotcut import write_shotcut
 from shared.timeline import Timeline, load_cutplan
@@ -194,6 +194,34 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_plan(args: argparse.Namespace) -> int:
+    """Premiere Pro-encapsulated audio + text cut planner."""
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    plan_json = out_dir / "cutplan.json"
+    pre_buf = args.pre_buffer if args.pre_buffer is not None else args.buffer
+    post_buf = args.post_buffer if args.post_buffer is not None else 0.10
+    plan_premiere_cutplan(
+        args.video,
+        plan_json,
+        name=args.name,
+        transcript_json=args.transcript,
+        transcribe=args.transcribe,
+        language=args.language,
+        whisper_model=args.whisper_model,
+        pre_buffer=pre_buf,
+        post_buffer=post_buf,
+        noise_db=args.noise_db,
+        min_silence=args.min_silence,
+        min_speech=args.min_speech,
+    )
+    print(f"Wrote Premiere audio-aware cutplan: {plan_json}")
+    tl = load_cutplan(plan_json, script_path=args.script, name_override=args.name)
+    xml_path = write_premiere(tl, out_dir)
+    print(f"Wrote Premiere XML: {xml_path}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kurgu_makinesi.py",
@@ -263,6 +291,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_ls = sub.add_parser("list", help="List script files and chapters in a directory.")
     p_ls.add_argument("directory", nargs="?", default=".", help="Directory to scan")
     p_ls.set_defaults(func=cmd_list)
+
+    # `plan` subcommand (Premiere Pro-encapsulated audio + text cut planner)
+    p_pl = sub.add_parser("plan", help="Generate Premiere Pro XML & cutplan.json from video audio + speech.")
+    p_pl.add_argument("video", help="Path to source video/audio file")
+    p_pl.add_argument("--transcribe", action="store_true", help="Transcribe speech islands with Whisper for retake markers")
+    p_pl.add_argument("--language", default="tr", help="Whisper transcription language (default: tr)")
+    p_pl.add_argument("--whisper-model", default="small", help="Whisper model name (default: small)")
+    p_pl.add_argument("--transcript", default=None, help="Optional pre-computed Whisper JSON")
+    p_pl.add_argument("--script", default=None, help="Optional script (.md/.txt) when exporting project")
+    p_pl.add_argument("--buffer", type=float, default=0.18, help="Start audio buffer in seconds (default: 0.18)")
+    p_pl.add_argument("--pre-buffer", type=float, default=None, help="Override start buffer in seconds")
+    p_pl.add_argument("--post-buffer", type=float, default=None, help="Override end buffer in seconds (default: 0.10)")
+    p_pl.add_argument("--noise-db", type=float, default=-45.5, help="Active speech threshold in dB (default: -45.5)")
+    p_pl.add_argument("--min-silence", type=float, default=0.42, help="Minimum silence duration to cut (default: 0.42)")
+    p_pl.add_argument("--min-speech", type=float, default=0.35, help="Minimum speech segment duration (default: 0.35)")
+    p_pl.add_argument("--name", default=None, help="Override project/timeline name")
+    p_pl.add_argument("--out", default="out", help="Output directory (default: out)")
+    p_pl.set_defaults(func=cmd_plan)
 
     return parser
 

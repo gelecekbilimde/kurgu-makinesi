@@ -18,7 +18,13 @@ from .timeline import (
 from .script_parser import ChapterInfo, ScriptTag, parse_script
 from .kdenlive import read_kdenlive_markers, write_kdenlive
 from .shotcut import read_shotcut_markers, write_shotcut
-from .premiere import read_premiere_markers, write_premiere
+from .premiere import (
+    build_speech_clips,
+    detect_retake_markers,
+    plan_premiere_cutplan,
+    read_premiere_markers,
+    write_premiere,
+)
 from .capcut import read_capcut_markers, write_capcut
 from .markers_readback import read_markers, write_edits_json
 
@@ -36,8 +42,11 @@ __all__ = [
     "PlacedOverlayClip",
     "ScriptTag",
     "Timeline",
+    "build_speech_clips",
+    "detect_retake_markers",
     "load_cutplan",
     "parse_script",
+    "plan_premiere_cutplan",
     "probe",
     "read_capcut_markers",
     "read_kdenlive_markers",

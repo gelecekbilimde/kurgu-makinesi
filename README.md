@@ -262,6 +262,7 @@ python3 kurgu_makinesi.py list examples/
 
 | Command / Option | Meaning |
 |---|---|
+| `plan <video>` | Premiere Pro-encapsulated L/R audio + speech cut planner: preserves soft consonant onsets, trims trailing breaths, handles VFR `.mov` NTSC conform, optionally flags retakes via `--transcribe` as `Fuchsia` markers, and exports `cutplan.json` + Premiere `.xml` |
 | `import <cutplan.json>` | Build project file(s) from a cut plan (`--format`, `--script`, `--out`, `--name`, `--chapters`, `--freeze`, `--vertical`) |
 | `make <editor> <cutplan.json>` | Alias for `import <cutplan.json> --format <editor>` (`kdenlive`, `shotcut`, `premiere`, `capcut`, `all`) |
 | `shorts <plan.json>` | Build 1080×1920 vertical Shorts with per-clip face crop and `.srt` (plus native CapCut) captions |

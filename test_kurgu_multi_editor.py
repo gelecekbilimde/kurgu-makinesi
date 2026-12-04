@@ -24,6 +24,8 @@ from pathlib import Path
 import kurgu_makinesi
 from shared import (
     CropRect,
+    build_speech_clips,
+    detect_retake_markers,
     load_cutplan,
     read_markers,
     write_capcut,
@@ -215,6 +217,48 @@ class TestKurguMultiEditor(unittest.TestCase):
         self.assertTrue((shorts_out / "shotcut" / "gb_ep01_short_ornek.mlt").exists())
         self.assertTrue((shorts_out / "premiere" / "gb_ep01_short_ornek.xml").exists())
         self.assertTrue((shorts_out / "capcut" / "gb_ep01_short_ornek" / "draft_content.json").exists())
+
+    def test_audio_cutplan_buffers_and_retake_markers(self) -> None:
+        # Silences: [0..2.0], [5.0..7.0], [10.0..12.0], [12.15..14.0] (0.15s blip skipped)
+        silences = [(0.0, 2.0), (5.0, 7.0), (10.0, 12.0), (12.15, 14.0)]
+        clips = build_speech_clips(
+            silences,
+            duration=14.0,
+            pre_buffer=0.15,
+            post_buffer=0.15,
+            min_speech=0.35,
+            video_file="demo.mov",
+        )
+        self.assertEqual(len(clips), 2)
+        self.assertEqual((clips[0]["in"], clips[0]["out"]), (1.85, 5.15))
+        self.assertEqual((clips[1]["in"], clips[1]["out"]), (6.85, 10.15))
+
+        # Test Fuchsia retake marker mapping (stem overlap + intra-island + whole-word cue)
+        w_json = self.out / "transcript.json"
+        w_json.write_text(
+            json.dumps(
+                {
+                    "segments": [
+                        {"start": 2.0, "end": 4.5, "text": "Düşünceleri aynalamak için."},
+                        {"start": 7.0, "end": 9.5, "text": "Düşünceleri aynalamaya yarıyordu ve duygusu olmadığını biliyordu."},
+                        {"start": 10.2, "end": 11.5, "text": "her iki işte her iki işte hata oranı"},
+                        {
+                            "start": 11.6,
+                            "end": 13.8,
+                            "text": "Yöntemini kullanan",
+                            "words": [{"word": "Yöntemini", "start": 11.6, "end": 13.5}, {"word": "kullanan", "start": 13.5, "end": 13.8}],
+                        },
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        markers = detect_retake_markers(w_json, clips)
+        self.assertEqual(len(markers), 3)
+        self.assertEqual(markers[0]["color"], "Fuchsia")
+        self.assertIn("Tekrarlayan cümle", markers[0]["name"])
+        self.assertIn("Klip içi tekrar", markers[1]["name"])
+        self.assertIn("Yutulmuş tekrar", markers[2]["name"])
 
 
 if __name__ == "__main__":
